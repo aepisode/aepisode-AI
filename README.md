@@ -1,7 +1,7 @@
 # Aepisode AI
 
 애피소드 팀의 PR 리뷰와 Discord 협업 자동화를 위한 Python 프로젝트입니다.
-현재는 개발 환경과 CI만 구성되어 있습니다. 봇과 외부 API 호출은 아직 구현되지 않았습니다.
+공통 명세 조회 도구의 원본과 [로컬 동기화 가이드](context/README.md)는 context/에서 관리합니다. 봇은 구현 예정입니다.
 
 ## 주요 기능 및 기술 스택
 
@@ -31,7 +31,7 @@ flowchart LR
 
 | GitHub Actions 파일 | 실행 시점 및 역할 | 상태 |
 | --- | --- | --- |
-| `ci.yml` | main 대상 PR, main Push, 수동 실행 시 Ruff와 pytest 검증 | 작성 완료 |
+| `ci.yml` | main 대상 PR, main Push, 수동 실행 시 Ruff, pytest 및 Context 모의 테스트 | 작성 완료 |
 | `review.yml` | 개발 레포의 PR 워크플로우에서 호출 | 예정 |
 | `notification.yml` | 주요 GitHub 이벤트 발생 시 개발 레포에서 호출 | 예정 |
 | `notion-sync.yml` | 주기적으로 기획·디자인 변경 조회 | 예정 |
