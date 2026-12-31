@@ -67,6 +67,9 @@ Windows는 `.venv/Scripts/python.exe`, macOS는 `.venv/bin/python`을 선택합�
 | prompts | 리뷰 및 요약 프롬프트 |
 | tests | 외부 서비스에 연결하지 않는 테스트 |
 
+Notion 및 Discord에 주입하는 `httpx.AsyncClient`는 요청·응답 이벤트 훅 없이 생성하고 사용 중 훅을 변경하지 않습니다.
+응답 검증과 재시도는 각 클라이언트에서 담당합니다.
+
 ## 환경변수
 
 초기 검증에는 키가 필요 없습니다. 연동 개발 시에만 `.env.example`을 `.env`로 복사해

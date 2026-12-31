@@ -170,6 +170,62 @@ async def test_redirect_is_not_followed_even_with_a_redirecting_shared_client() 
     assert error.value.status_code == 307
 
 
+@pytest.mark.parametrize("hook_kind", ["request", "response"])
+async def test_shared_client_with_event_hooks_is_rejected(hook_kind: str) -> None:
+    async def hook(event: httpx.Request | httpx.Response) -> None:
+        pytest.fail("An unsupported HTTP hook must not run.")
+
+    async with httpx.AsyncClient(
+        transport=responses(), event_hooks={hook_kind: [hook]}
+    ) as http_client:
+        with pytest.raises(ValueError, match="event hooks"):
+            NotionClient(TOKEN, http_client=http_client)
+        assert http_client.event_hooks[hook_kind] == [hook]
+
+
+@pytest.mark.parametrize("hook_kind", ["request", "response"])
+async def test_event_hooks_added_after_construction_are_rejected_before_sending(
+    hook_kind: str,
+) -> None:
+    async def hook(event: httpx.Request | httpx.Response) -> None:
+        pytest.fail("An unsupported HTTP hook must not run.")
+
+    async with httpx.AsyncClient(transport=responses()) as http_client:
+        client = NotionClient(TOKEN, http_client=http_client)
+        http_client.event_hooks[hook_kind].append(hook)
+
+        with pytest.raises(ValueError, match="event hooks"):
+            await client.get_page(PAGE_ID)
+
+        assert http_client.event_hooks[hook_kind] == [hook]
+
+
+async def test_event_hooks_added_during_retry_delay_prevent_second_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        return httpx.Response(503)
+
+    async def raise_for_status(response: httpx.Response) -> None:
+        response.raise_for_status()
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = NotionClient(TOKEN, http_client=http_client)
+
+        async def register_hook(delay: float) -> None:
+            http_client.event_hooks["response"].append(raise_for_status)
+
+        monkeypatch.setattr(client_module, "sleep", register_hook)
+        with pytest.raises(ValueError, match="event hooks"):
+            await client.get_page(PAGE_ID)
+
+    assert attempts == 1
+
+
 async def test_get_page_returns_metadata_and_typed_properties() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.method == "GET"

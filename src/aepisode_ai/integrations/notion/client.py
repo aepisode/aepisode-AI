@@ -9,6 +9,8 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel
 
+from aepisode_ai.common.http import require_hook_free_client, send_prepared_request
+
 from .errors import (
     NotionAuthenticationError,
     NotionError,
@@ -48,7 +50,7 @@ SEPARATE_CONTENT_TYPES = frozenset(
 
 
 class NotionClient:
-    """Reuse a caller-managed HTTP client; never perform Notion writes."""
+    """Reuse a hook-free, caller-managed HTTP client; never perform Notion writes."""
 
     def __init__(
         self,
@@ -62,6 +64,7 @@ class NotionClient:
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("Notion timeout must be finite and positive.")
 
+        require_hook_free_client(http_client)
         self._http_client = http_client
         self._timeout = httpx.Timeout(timeout)
         self._headers = {
@@ -272,7 +275,7 @@ class NotionClient:
                 extensions={"timeout": self._timeout.as_dict()},
             )
             try:
-                response = await self._http_client.send(request, auth=None, follow_redirects=False)
+                response = await send_prepared_request(self._http_client, request)
             except httpx.TimeoutException:
                 error = NotionTimeoutError("Notion API request timed out.")
             except (httpx.NetworkError, httpx.RemoteProtocolError):

@@ -238,20 +238,75 @@ async def test_httpx_log_masks_webhook_token(caplog: pytest.LogCaptureFixture) -
     assert "Synthetic notification" not in caplog.text
 
 
-async def test_external_http_error_hook_does_not_expose_the_webhook_url() -> None:
+async def test_status_raising_response_hook_is_rejected_before_sending() -> None:
     async def raise_for_status(response: httpx.Response) -> None:
         response.raise_for_status()
 
     async with httpx.AsyncClient(
-        transport=responses(httpx.Response(503)),
+        transport=responses(),
         event_hooks={"response": [raise_for_status]},
     ) as http_client:
-        client = DiscordWebhookClient(config(), http_client=http_client)
-        with pytest.raises(DiscordNetworkError) as error:
-            await client.send_message(DiscordTarget.NOTIFICATION, MESSAGE)
+        with pytest.raises(ValueError, match="event hooks") as error:
+            DiscordWebhookClient(config(), http_client=http_client)
+        assert http_client.event_hooks["response"] == [raise_for_status]
 
     assert TOKEN not in str(error.value)
-    assert error.value.__suppress_context__
+
+
+async def test_shared_client_with_request_hook_is_rejected() -> None:
+    async def modify_request(request: httpx.Request) -> None:
+        request.headers["Authorization"] = "Bearer synthetic-other-service-token"
+
+    async with httpx.AsyncClient(
+        transport=responses(), event_hooks={"request": [modify_request]}
+    ) as http_client:
+        with pytest.raises(ValueError, match="event hooks"):
+            DiscordWebhookClient(config(), http_client=http_client)
+        assert http_client.event_hooks["request"] == [modify_request]
+
+
+@pytest.mark.parametrize("hook_kind", ["request", "response"])
+async def test_event_hooks_added_after_construction_are_rejected_before_sending(
+    hook_kind: str,
+) -> None:
+    async def hook(event: httpx.Request | httpx.Response) -> None:
+        pytest.fail("An unsupported HTTP hook must not run.")
+
+    async with httpx.AsyncClient(transport=responses()) as http_client:
+        client = DiscordWebhookClient(config(), http_client=http_client)
+        http_client.event_hooks[hook_kind].append(hook)
+
+        with pytest.raises(ValueError, match="event hooks") as error:
+            await client.send_message(DiscordTarget.NOTIFICATION, MESSAGE)
+
+        assert http_client.event_hooks[hook_kind] == [hook]
+        assert TOKEN not in str(error.value)
+
+
+async def test_event_hooks_added_during_retry_delay_prevent_second_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        return httpx.Response(429, json={"retry_after": 1})
+
+    async def raise_for_status(response: httpx.Response) -> None:
+        response.raise_for_status()
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = DiscordWebhookClient(config(), http_client=http_client)
+
+        async def register_hook(delay: float) -> None:
+            http_client.event_hooks["response"].append(raise_for_status)
+
+        monkeypatch.setattr(client_module, "sleep", register_hook)
+        with pytest.raises(ValueError, match="event hooks"):
+            await client.send_message(DiscordTarget.NOTIFICATION, MESSAGE)
+
+    assert attempts == 1
 
 
 @pytest.mark.parametrize("status_code", [401, 403, 404])

@@ -8,6 +8,8 @@ from asyncio import sleep
 import httpx
 from pydantic import SecretStr
 
+from aepisode_ai.common.http import require_hook_free_client, send_prepared_request
+
 from .config import DiscordWebhookConfig, webhook_id
 from .errors import (
     DiscordDeliveryUncertainError,
@@ -45,7 +47,7 @@ _WEBHOOK_LOG_FILTER = _WebhookLogFilter()
 
 
 class DiscordWebhookClient:
-    """Reuse a caller-owned HTTP client; confirm writes before reporting success."""
+    """Reuse a hook-free, caller-owned HTTP client; confirm writes before reporting success."""
 
     def __init__(
         self,
@@ -56,6 +58,7 @@ class DiscordWebhookClient:
     ) -> None:
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("Discord timeout must be finite and positive.")
+        require_hook_free_client(http_client)
         self._config = config
         self._http_client = http_client
         self._timeout = httpx.Timeout(timeout)
@@ -115,7 +118,7 @@ class DiscordWebhookClient:
             extensions={"timeout": self._timeout.as_dict()},
         )
         try:
-            return await self._http_client.send(request, auth=None, follow_redirects=False)
+            return await send_prepared_request(self._http_client, request)
         except httpx.TimeoutException:
             raise DiscordTimeoutError("Discord webhook timed out; delivery is uncertain.") from None
         except httpx.HTTPError:
