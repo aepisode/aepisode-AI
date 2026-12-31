@@ -63,7 +63,7 @@ class NotionClient:
             raise ValueError("Notion timeout must be finite and positive.")
 
         self._http_client = http_client
-        self._timeout = timeout
+        self._timeout = httpx.Timeout(timeout)
         self._headers = {
             "Authorization": f"Bearer {token}",
             "Notion-Version": NOTION_API_VERSION,
@@ -262,16 +262,17 @@ class NotionClient:
         for attempt in range(MAX_RETRIES + 1):
             response: httpx.Response | None = None
             error: NotionError
+            # Reuse the transport without inheriting another integration's request defaults.
+            request = httpx.Request(
+                method,
+                f"{NOTION_API_URL}{path}",
+                headers=self._headers,
+                json=payload,
+                params=params,
+                extensions={"timeout": self._timeout.as_dict()},
+            )
             try:
-                response = await self._http_client.request(
-                    method,
-                    f"{NOTION_API_URL}{path}",
-                    headers=self._headers,
-                    json=payload,
-                    params=params,
-                    timeout=self._timeout,
-                    follow_redirects=False,
-                )
+                response = await self._http_client.send(request, auth=None, follow_redirects=False)
             except httpx.TimeoutException:
                 error = NotionTimeoutError("Notion API request timed out.")
             except (httpx.NetworkError, httpx.RemoteProtocolError):

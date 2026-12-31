@@ -119,6 +119,57 @@ async def test_get_data_source_sends_authentication_and_preserves_schema() -> No
     }
 
 
+async def test_shared_http_client_credentials_and_query_parameters_are_not_sent() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["Authorization"] == f"Bearer {TOKEN}"
+        assert request.headers["Notion-Version"] == "2025-09-03"
+        assert "X-Other-Service-Token" not in request.headers
+        assert "Cookie" not in request.headers
+        assert request.extensions["timeout"] == httpx.Timeout(3).as_dict()
+
+        if request.method == "GET":
+            assert request.url.path == f"/v1/blocks/{PAGE_ID}/children"
+            assert dict(request.url.params) == {"page_size": "2"}
+        else:
+            assert request.method == "POST"
+            assert request.url.path == f"/v1/data_sources/{SOURCE_ID}/query"
+            assert not request.url.params
+            assert json.loads(request.content) == {"result_type": "page", "page_size": 2}
+
+        return httpx.Response(200, json=list_payload())
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler),
+        auth=("synthetic-user", "synthetic-password"),
+        headers={"X-Other-Service-Token": "synthetic-secret"},
+        cookies={"session": "synthetic-session"},
+        params={"page_size": "99", "other": "synthetic-param"},
+        timeout=30,
+    ) as http_client:
+        client = NotionClient(TOKEN, http_client=http_client, timeout=3)
+        assert await client.get_block_children(PAGE_ID, page_size=2) == []
+        assert await client.query_data_source(SOURCE_ID, page_size=2) == []
+
+
+async def test_redirect_is_not_followed_even_with_a_redirecting_shared_client() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(307, headers={"Location": "https://example.invalid/redirect"})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler),
+        follow_redirects=True,
+    ) as http_client:
+        client = NotionClient(TOKEN, http_client=http_client)
+        with pytest.raises(NotionHttpError) as error:
+            await client.get_page(PAGE_ID)
+
+    assert len(requests) == 1
+    assert error.value.status_code == 307
+
+
 async def test_get_page_returns_metadata_and_typed_properties() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.method == "GET"
