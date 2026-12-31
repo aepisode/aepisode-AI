@@ -1,11 +1,18 @@
 """Render Notion blocks as ordered, analysis-ready text without doing I/O."""
 
 from collections.abc import Sequence
+from itertools import groupby
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictStr, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictBool, StrictStr, TypeAdapter
 
 from .errors import NotionResponseError
 from .models import JsonObject, NotionBlock, NotionBlockNode
+
+
+class _Annotations(BaseModel):
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    strikethrough: StrictBool = False
 
 
 class _RichText(BaseModel):
@@ -13,6 +20,7 @@ class _RichText(BaseModel):
 
     plain_text: StrictStr = Field(repr=False)
     href: StrictStr | None = Field(default=None, repr=False)
+    annotations: _Annotations = Field(default_factory=_Annotations)
 
 
 _RICH_TEXT_LIST = TypeAdapter(list[_RichText])
@@ -36,7 +44,7 @@ _LINK_TYPES = frozenset({"bookmark", "embed", "link_preview"})
 
 
 def render_blocks_as_text(blocks: Sequence[NotionBlockNode]) -> str:
-    """Preserve visible text, links, order and nesting; mark unavailable content."""
+    """Preserve text, links, strikethrough, order and nesting; mark unavailable content."""
     lines: list[str] = []
     _render_nodes(blocks, depth=0, lines=lines)
     return "\n".join(lines).strip("\n")
@@ -131,12 +139,17 @@ def _rich_text(value: JsonValue) -> str:
     except ValueError:
         raise NotionResponseError("Notion returned invalid rich text.") from None
 
-    return "".join(
-        f"{part.plain_text} ({part.href})"
-        if part.href and part.href != part.plain_text
-        else part.plain_text
-        for part in parts
-    )
+    rendered = []
+    # Adjacent parts can differ in formatting while belonging to the same struck text.
+    for struck, group in groupby(parts, key=lambda part: part.annotations.strikethrough):
+        text = "".join(
+            f"{part.plain_text} ({part.href})"
+            if part.href and part.href != part.plain_text
+            else part.plain_text
+            for part in group
+        )
+        rendered.append(f"~~{text}~~" if struck and text else text)
+    return "".join(rendered)
 
 
 def _with_caption(text: str, content: JsonObject) -> str:

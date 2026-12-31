@@ -225,6 +225,30 @@ async def test_empty_page_returns_empty_text() -> None:
         assert await client.get_page_text(PAGE_ID) == ""
 
 
+async def test_get_page_text_preserves_withdrawn_meeting_decisions() -> None:
+    transport = responses(
+        httpx.Response(
+            200,
+            json=list_payload(
+                block_payload(
+                    FIRST_ID,
+                    "bulleted_list_item",
+                    content={
+                        "rich_text": [
+                            {"plain_text": "정책 A 확정", "annotations": {"strikethrough": True}}
+                        ]
+                    },
+                ),
+                block_payload(
+                    SECOND_ID, "bulleted_list_item", content=text_content("정책 B 검토 중")
+                ),
+            ),
+        )
+    )
+    async with mock_client(transport) as client:
+        assert await client.get_page_text(PAGE_ID) == "- ~~정책 A 확정~~\n- 정책 B 검토 중"
+
+
 @pytest.mark.parametrize(
     "payloads",
     [
@@ -470,6 +494,45 @@ def test_renderer_preserves_rich_text_links_checkbox_state_and_nested_order() ->
     )
 
 
+def test_renderer_preserves_consecutive_struck_text_and_links() -> None:
+    block = node(
+        "paragraph",
+        {
+            "rich_text": [
+                {"plain_text": "기존 결정: "},
+                {"plain_text": "정책 ", "annotations": {"strikethrough": True}},
+                {
+                    "plain_text": "A",
+                    "href": "https://example.com/policy",
+                    "annotations": {"bold": True, "strikethrough": True},
+                },
+                {"plain_text": " → ", "annotations": {"strikethrough": False}},
+                {"plain_text": "정책 B", "annotations": {"bold": True}},
+            ]
+        },
+    )
+
+    assert render_blocks_as_text([block]) == (
+        "기존 결정: ~~정책 A (https://example.com/policy)~~ → 정책 B"
+    )
+
+
+def test_renderer_preserves_strikethrough_in_tables_and_captions() -> None:
+    struck: JsonObject = {"plain_text": "Withdrawn", "annotations": {"strikethrough": True}}
+    blocks = [
+        node(
+            "table",
+            {"table_width": 2, "has_column_header": False, "has_row_header": False},
+            node("table_row", {"cells": [[struck], [{"plain_text": "Pending"}]]}),
+        ),
+        node("image", {"caption": [struck]}),
+    ]
+
+    assert render_blocks_as_text(blocks) == (
+        "[Table]\n  | ~~Withdrawn~~ | Pending |\n[image attachment not read]\n~~Withdrawn~~"
+    )
+
+
 def test_renderer_preserves_captions_without_exposing_attachment_urls() -> None:
     blocks = [
         node(
@@ -513,6 +576,19 @@ def test_renderer_preserves_table_cell_separators() -> None:
         ("paragraph", {"rich_text": "private-marker"}),
         ("paragraph", {"rich_text": [{"type": "text"}]}),
         ("paragraph", {"rich_text": [{"plain_text": "text", "href": 42}]}),
+        (
+            "paragraph",
+            {
+                "rich_text": [
+                    {"plain_text": "private-marker", "annotations": {"strikethrough": "false"}}
+                ]
+            },
+        ),
+        (
+            "paragraph",
+            {"rich_text": [{"plain_text": "private-marker", "annotations": {"strikethrough": 1}}]},
+        ),
+        ("paragraph", {"rich_text": [{"plain_text": "private-marker", "annotations": None}]}),
         ("to_do", {**text_content("Task"), "checked": "false"}),
         ("table_row", {"cells": [42]}),
         ("table", {"table_width": 0, "has_column_header": False, "has_row_header": False}),
