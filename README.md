@@ -1,7 +1,7 @@
 # Aepisode AI
 
 애피소드 팀의 PR 리뷰와 Discord 협업 자동화를 위한 Python 프로젝트입니다.
-현재는 개발 환경과 CI만 구성되어 있습니다. 봇과 외부 API 호출은 아직 구현되지 않았습니다.
+현재는 개발 환경과 CI, Notion API 조회 및 Discord Webhook 전송을 위한 공통 클라이언트가 구현되어 있습니다. 봇은 구현 예정입니다.
 
 ## 주요 기능 및 기술 스택
 
@@ -69,8 +69,8 @@ Windows는 `.venv/Scripts/python.exe`, macOS는 `.venv/bin/python`을 선택합�
 
 ## 환경변수
 
-초기 검증에는 키가 필요 없습니다. 연동 개발 시에만 .env.example을 .env로 복사해
-필요한 항목만 채웁니다. 현재 .env 자동 로딩은 구현 전입니다.
+초기 검증에는 키가 필요 없습니다. 연동 개발 시에만 `.env.example`을 `.env`로 복사해
+필요한 항목만 채웁니다. 현재 `.env` 자동 로딩은 구현 전이며, 클라이언트는 호출자가 전달한 설정을 사용합니다.
 실제 토큰과 Webhook URL은 로컬 .env 또는 GitHub Actions Secrets에서 관리합니다.
 공개 레포와 CI 로그에 비공개 회의록이나 실제 사용자 데이터를 남기지 않습니다.
 
