@@ -11,10 +11,13 @@ from .errors import (
     NotionResponseError,
     NotionTimeoutError,
 )
-from .models import NotionDataSource, NotionPage, NotionProperty
+from .models import NotionBlock, NotionBlockNode, NotionDataSource, NotionPage, NotionProperty
+from .text import render_blocks_as_text
 
 __all__ = [
     "NotionAuthenticationError",
+    "NotionBlock",
+    "NotionBlockNode",
     "NotionClient",
     "NotionDataSource",
     "NotionError",
@@ -26,4 +29,5 @@ __all__ = [
     "NotionRateLimitError",
     "NotionResponseError",
     "NotionTimeoutError",
+    "render_blocks_as_text",
 ]

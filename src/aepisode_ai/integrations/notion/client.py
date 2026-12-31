@@ -1,4 +1,4 @@
-"""Asynchronous, read-only client for the Notion data source and page APIs."""
+"""Asynchronous, read-only client for Notion data sources, pages and blocks."""
 
 import math
 import random
@@ -19,7 +19,17 @@ from .errors import (
     NotionResponseError,
     NotionTimeoutError,
 )
-from .models import JsonObject, NotionDataSource, NotionPage, NotionPageList
+from .models import (
+    JsonObject,
+    NotionBlock,
+    NotionBlockList,
+    NotionBlockNode,
+    NotionDataSource,
+    NotionList,
+    NotionPage,
+    NotionPageList,
+)
+from .text import render_blocks_as_text
 
 NOTION_API_URL = "https://api.notion.com/v1"
 NOTION_API_VERSION = "2025-09-03"
@@ -27,8 +37,14 @@ DEFAULT_TIMEOUT_SECONDS = 10.0
 MAX_RETRIES = 2
 MAX_RETRY_DELAY_SECONDS = 30.0
 MAX_PAGE_SIZE = 100
+DEFAULT_MAX_BLOCK_DEPTH = 20
+MAX_BLOCK_DEPTH = 100
+DEFAULT_MAX_BLOCKS = 5000
 RATE_LIMIT_STATUS_CODES = frozenset({429, 529})
 RETRYABLE_STATUS_CODES = RATE_LIMIT_STATUS_CODES | {500, 502, 503, 504}
+SEPARATE_CONTENT_TYPES = frozenset(
+    {"child_page", "child_database", "transcription", "meeting_notes"}
+)
 
 
 class NotionClient:
@@ -82,47 +98,156 @@ class NotionClient:
     ) -> list[NotionPage]:
         """Return all matching pages or raise if pagination is incomplete."""
         resource_id = _normalize_id(data_source_id)
-        if type(page_size) is not int or not 1 <= page_size <= MAX_PAGE_SIZE:
-            raise ValueError("Notion page size must be an integer between 1 and 100.")
-
-        payload: JsonObject = {"page_size": page_size, "result_type": "page"}
+        payload: JsonObject = {"result_type": "page"}
         if filter is not None:
             payload["filter"] = filter
         if sorts is not None:
             payload["sorts"] = sorts
 
-        pages: list[NotionPage] = []
-        seen_page_ids: set[UUID] = set()
+        return await self._collect_paginated(
+            "POST",
+            f"/data_sources/{resource_id}/query",
+            NotionPageList,
+            page_size=page_size,
+            payload=payload,
+        )
+
+    async def get_block_children(
+        self,
+        block_id: str | UUID,
+        *,
+        page_size: int = MAX_PAGE_SIZE,
+        max_blocks: int = DEFAULT_MAX_BLOCKS,
+    ) -> list[NotionBlock]:
+        """List all immediate children of a page or block, preserving their order."""
+        resource_id = _normalize_id(block_id)
+        _validate_max_blocks(max_blocks)
+        return await self._collect_paginated(
+            "GET",
+            f"/blocks/{resource_id}/children",
+            NotionBlockList,
+            page_size=page_size,
+            max_items=max_blocks,
+        )
+
+    async def get_page_blocks(
+        self,
+        page_id: str | UUID,
+        *,
+        page_size: int = MAX_PAGE_SIZE,
+        max_depth: int = DEFAULT_MAX_BLOCK_DEPTH,
+        max_blocks: int = DEFAULT_MAX_BLOCKS,
+    ) -> list[NotionBlockNode]:
+        """Read a page's block tree without entering separate pages or databases."""
+        resource_id = _normalize_id(page_id)
+        if type(max_depth) is not int or not 1 <= max_depth <= MAX_BLOCK_DEPTH:
+            raise ValueError(
+                f"Notion block depth must be an integer between 1 and {MAX_BLOCK_DEPTH}."
+            )
+        _validate_max_blocks(max_blocks)
+        remaining = max_blocks
+
+        async def visit(
+            parent_id: UUID, depth: int, ancestors: frozenset[UUID]
+        ) -> list[NotionBlockNode]:
+            nonlocal remaining
+            if depth > max_depth or remaining == 0:
+                raise NotionIncompleteResultError("Notion block traversal limit exceeded.")
+
+            blocks = await self.get_block_children(
+                parent_id, page_size=page_size, max_blocks=remaining
+            )
+            if depth > 1 and not blocks:
+                raise NotionIncompleteResultError("Notion returned no advertised child blocks.")
+            remaining -= len(blocks)
+            nodes = []
+            for block in blocks:
+                if block.id in ancestors:
+                    raise NotionIncompleteResultError("Notion block traversal encountered a cycle.")
+
+                children: list[NotionBlockNode] = []
+                if (
+                    block.has_children
+                    and not block.archived
+                    and not block.in_trash
+                    and block.type not in SEPARATE_CONTENT_TYPES
+                ):
+                    children = await visit(block.id, depth + 1, ancestors | {block.id})
+                nodes.append(NotionBlockNode(block, tuple(children)))
+            return nodes
+
+        return await visit(resource_id, 1, frozenset({resource_id}))
+
+    async def get_page_text(
+        self,
+        page_id: str | UUID,
+        *,
+        page_size: int = MAX_PAGE_SIZE,
+        max_depth: int = DEFAULT_MAX_BLOCK_DEPTH,
+        max_blocks: int = DEFAULT_MAX_BLOCKS,
+    ) -> str:
+        """Read and render page body text without performing any content analysis."""
+        blocks = await self.get_page_blocks(
+            page_id, page_size=page_size, max_depth=max_depth, max_blocks=max_blocks
+        )
+        return render_blocks_as_text(blocks)
+
+    async def _collect_paginated[Item: (NotionPage, NotionBlock)](
+        self,
+        method: Literal["GET", "POST"],
+        path: str,
+        response_model: type[NotionList[Item]],
+        *,
+        page_size: int,
+        payload: JsonObject | None = None,
+        max_items: int | None = None,
+    ) -> list[Item]:
+        if type(page_size) is not int or not 1 <= page_size <= MAX_PAGE_SIZE:
+            raise ValueError("Notion page size must be an integer between 1 and 100.")
+
+        body: JsonObject = {**(payload or {}), "page_size": page_size}
+        params: dict[str, str | int] = {"page_size": page_size}
+        items: list[Item] = []
+        seen_ids: set[UUID] = set()
         seen_cursors: set[str] = set()
 
         while True:
             result = await self._request_read(
-                "POST",
-                f"/data_sources/{resource_id}/query",
-                NotionPageList,
-                payload=payload,
+                method,
+                path,
+                response_model,
+                payload=body if method == "POST" else None,
+                params=params if method == "GET" else None,
             )
             if result.request_status is not None and result.request_status.type == "incomplete":
-                raise NotionIncompleteResultError("Notion query result is incomplete.")
+                raise NotionIncompleteResultError("Notion paginated result is incomplete.")
 
-            for page in result.results:
-                if page.id in seen_page_ids:
-                    raise NotionIncompleteResultError("Notion query returned duplicate pages.")
-                seen_page_ids.add(page.id)
-                pages.append(page)
+            if max_items is not None and len(items) + len(result.results) > max_items:
+                raise NotionIncompleteResultError("Notion block count limit exceeded.")
+
+            for item in result.results:
+                if item.id in seen_ids:
+                    raise NotionIncompleteResultError("Notion returned duplicate paginated items.")
+                seen_ids.add(item.id)
+                items.append(item)
 
             cursor = result.next_cursor
             if not result.has_more:
                 if cursor is not None:
                     raise NotionResponseError("Notion returned an inconsistent pagination cursor.")
-                return pages
+                return items
             if cursor is None or cursor in seen_cursors:
                 raise NotionResponseError(
                     "Notion returned a missing or repeated pagination cursor."
                 )
 
             seen_cursors.add(cursor)
-            payload["start_cursor"] = cursor
+            if max_items is not None and len(seen_cursors) >= max(100, max_items):
+                raise NotionIncompleteResultError("Notion block pagination limit exceeded.")
+            if method == "POST":
+                body["start_cursor"] = cursor
+            else:
+                params["start_cursor"] = cursor
 
     async def _request_read[Response: BaseModel](
         self,
@@ -131,6 +256,7 @@ class NotionClient:
         response_model: type[Response],
         *,
         payload: JsonObject | None = None,
+        params: dict[str, str | int] | None = None,
     ) -> Response:
         # POST data source queries are read-only and safe to retry, unlike writes.
         for attempt in range(MAX_RETRIES + 1):
@@ -142,6 +268,7 @@ class NotionClient:
                     f"{NOTION_API_URL}{path}",
                     headers=self._headers,
                     json=payload,
+                    params=params,
                     timeout=self._timeout,
                     follow_redirects=False,
                 )
@@ -184,6 +311,11 @@ def _normalize_id(resource_id: str | UUID) -> UUID:
         return UUID(resource_id)
     except (ValueError, AttributeError, TypeError):
         raise ValueError("A valid Notion resource UUID is required.") from None
+
+
+def _validate_max_blocks(max_blocks: int) -> None:
+    if type(max_blocks) is not int or max_blocks < 1:
+        raise ValueError("Notion maximum block count must be a positive integer.")
 
 
 def _http_error(status_code: int) -> NotionHttpError:

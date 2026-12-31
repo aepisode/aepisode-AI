@@ -1,5 +1,8 @@
 """Validated Notion response models independent of any part's schema."""
 
+from __future__ import annotations
+
+from dataclasses import dataclass
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -12,6 +15,7 @@ from pydantic import (
     JsonValue,
     StrictBool,
     StrictStr,
+    model_validator,
 )
 
 type JsonObject = dict[str, JsonValue]
@@ -57,11 +61,50 @@ class NotionQueryStatus(BaseModel):
     type: Literal["complete", "incomplete"]
 
 
-class NotionPageList(BaseModel):
+class NotionBlock(BaseModel):
+    """A block with a validated envelope and its type-specific JSON content."""
+
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    object: Literal["block"]
+    id: UUID
+    type: NonEmptyString
+    has_children: StrictBool
+    archived: StrictBool = False
+    in_trash: StrictBool = False
+    content: JsonObject = Field(repr=False)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _extract_content(cls, value: object) -> object:
+        # Notion stores the payload under a key matching the block type.
+        if not isinstance(value, dict) or not isinstance(block_type := value.get("type"), str):
+            return value
+        default = {} if block_type == "unsupported" else None
+        return {**value, "content": value.get(block_type, default)}
+
+
+@dataclass(frozen=True, slots=True)
+class NotionBlockNode:
+    """A block and its descendants in Notion's original display order."""
+
+    block: NotionBlock
+    children: tuple[NotionBlockNode, ...] = ()
+
+
+class NotionList[Item: BaseModel](BaseModel):
     model_config = ConfigDict(hide_input_in_errors=True)
 
     object: Literal["list"]
-    results: list[NotionPage] = Field(repr=False)
+    results: list[Item] = Field(repr=False)
     has_more: StrictBool
     next_cursor: NonEmptyString | None = Field(repr=False)
     request_status: NotionQueryStatus | None = None
+
+
+class NotionPageList(NotionList[NotionPage]):
+    pass
+
+
+class NotionBlockList(NotionList[NotionBlock]):
+    pass
