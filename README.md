@@ -70,14 +70,15 @@ Windows는 `.venv/Scripts/python.exe`, macOS는 `.venv/bin/python`을 선택합�
 ## 환경변수
 
 초기 검증에는 키가 필요 없습니다. 연동 개발 시에만 `.env.example`을 `.env`로 복사해
-필요한 항목만 채웁니다. 현재 `.env` 자동 로딩은 구현 전이며, 클라이언트는 호출자가 전달한 설정을 사용합니다.
+필요한 항목만 채웁니다. `RuntimeSettings`, `NotionSettings`, `DiscordSettings`, `RepositorySettings`는
+생성 시 `.env`와 환경변수를 읽으며, 환경변수를 우선합니다. 클라이언트에는 필요한 설정만 전달합니다.
 실제 토큰과 Webhook URL은 로컬 .env 또는 GitHub Actions Secrets에서 관리합니다.
 공개 레포와 CI 로그에 비공개 회의록이나 실제 사용자 데이터를 남기지 않습니다.
 
 의존성은 `uv add` 또는 `uv add --dev`로 변경하고 pyproject.toml과 uv.lock을 함께 관리합니다.
 
-회의록 데이터 소스는 `NOTION_MEETING_DATA_SOURCE_IDS`에 JSON 배열로 지정할 예정입니다.
-예시 값은 `["team-id","server-id"]`이며 기본값은 빈 배열입니다.
+회의록 데이터 소스는 `NOTION_MEETING_DATA_SOURCE_IDS`에 데이터 소스 UUID의 JSON 배열로 지정합니다.
+`TARGET_REPOSITORIES`도 JSON 배열(`"owner/repository"` 형식)을 사용하며, 두 설정 모두 기본값은 빈 배열입니다.
 로컬 임시 데이터는 Git에서 제외된 `.local-data/`에 보관하세요.
 
 ## Git 협업 규칙

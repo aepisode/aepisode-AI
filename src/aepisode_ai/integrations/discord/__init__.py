@@ -1,7 +1,7 @@
 """Read the routing policy and send validated messages through Discord webhooks."""
 
 from .client import DiscordWebhookClient
-from .config import DiscordWebhookConfig
+from .config import DiscordSettings, DiscordWebhookConfig
 from .errors import (
     DiscordConfigurationError,
     DiscordDeliveryUncertainError,
@@ -35,6 +35,7 @@ __all__ = [
     "DiscordRateLimitError",
     "DiscordResponseError",
     "DiscordSendResult",
+    "DiscordSettings",
     "DiscordTarget",
     "DiscordTimeoutError",
     "DiscordWebhookClient",

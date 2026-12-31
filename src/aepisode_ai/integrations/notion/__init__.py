@@ -1,6 +1,7 @@
 """Read-only Notion integration shared by the collaboration bots."""
 
 from .client import NotionClient
+from .config import NotionSettings
 from .errors import (
     NotionAuthenticationError,
     NotionError,
@@ -28,6 +29,7 @@ __all__ = [
     "NotionProperty",
     "NotionRateLimitError",
     "NotionResponseError",
+    "NotionSettings",
     "NotionTimeoutError",
     "render_blocks_as_text",
 ]

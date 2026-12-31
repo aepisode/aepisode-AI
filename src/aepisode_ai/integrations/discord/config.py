@@ -1,7 +1,6 @@
 """Environment-aware routing for the collaboration bots' Discord messages."""
 
 import re
-from typing import Literal
 
 from pydantic import (
     BaseModel,
@@ -11,6 +10,14 @@ from pydantic import (
     StrictBool,
     field_validator,
     model_validator,
+)
+from pydantic_settings import SettingsConfigDict
+
+from aepisode_ai.common.config import (
+    AppEnvironment,
+    EnvironmentSettings,
+    OptionalSecret,
+    RuntimeSettings,
 )
 
 from .errors import DiscordConfigurationError
@@ -37,7 +44,7 @@ class DiscordWebhookConfig(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
-    app_env: Literal["local", "test", "production"] = "local"
+    app_env: AppEnvironment = "local"
     dry_run: StrictBool = True
     test_webhook_url: SecretStr | None = Field(default=None, repr=False)
     notification_webhook_url: SecretStr | None = Field(default=None, repr=False)
@@ -78,3 +85,23 @@ class DiscordWebhookConfig(BaseModel):
         if url is None:
             raise DiscordConfigurationError("The required Discord webhook is not configured.")
         return url
+
+
+class DiscordSettings(EnvironmentSettings):
+    """Load webhook secrets, leaving validation and routing to DiscordWebhookConfig."""
+
+    model_config = SettingsConfigDict(env_prefix="DISCORD_")
+
+    test_webhook_url: OptionalSecret = Field(default=None, repr=False)
+    notification_webhook_url: OptionalSecret = Field(default=None, repr=False)
+    summary_webhook_url: OptionalSecret = Field(default=None, repr=False)
+
+    def to_webhook_config(self, runtime: RuntimeSettings) -> DiscordWebhookConfig:
+        """Build the explicit client configuration using the shared runtime settings."""
+        return DiscordWebhookConfig(
+            app_env=runtime.app_env,
+            dry_run=runtime.dry_run,
+            test_webhook_url=self.test_webhook_url,
+            notification_webhook_url=self.notification_webhook_url,
+            summary_webhook_url=self.summary_webhook_url,
+        )
