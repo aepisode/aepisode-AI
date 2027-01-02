@@ -1,7 +1,8 @@
 # Aepisode AI
 
 애피소드 팀의 PR 리뷰와 Discord 협업 자동화를 위한 Python 프로젝트입니다.
-공통 명세 조회 도구의 원본과 [로컬 동기화 가이드](context/README.md)는 context/에서 관리합니다. 봇은 구현 예정입니다.
+현재는 개발 환경과 CI, Notion API 조회 및 Discord Webhook 전송을 위한 공통 클라이언트가 구현되어 있습니다. 봇은 구현 예정입니다.
+공통 명세 조회 도구의 원본과 [로컬 동기화 가이드](context/README.md)는 context/에서 관리합니다.
 
 ## 주요 기능 및 기술 스택
 
@@ -67,17 +68,21 @@ Windows는 `.venv/Scripts/python.exe`, macOS는 `.venv/bin/python`을 선택합�
 | prompts | 리뷰 및 요약 프롬프트 |
 | tests | 외부 서비스에 연결하지 않는 테스트 |
 
+Notion 및 Discord에 주입하는 `httpx.AsyncClient`는 요청·응답 이벤트 훅 없이 생성하고 사용 중 훅을 변경하지 않습니다.
+응답 검증과 재시도는 각 클라이언트에서 담당합니다.
+
 ## 환경변수
 
-초기 검증에는 키가 필요 없습니다. 연동 개발 시에만 .env.example을 .env로 복사해
-필요한 항목만 채웁니다. 현재 .env 자동 로딩은 구현 전입니다.
+초기 검증에는 키가 필요 없습니다. 연동 개발 시에만 `.env.example`을 `.env`로 복사해
+필요한 항목만 채웁니다. `RuntimeSettings`, `NotionSettings`, `DiscordSettings`, `RepositorySettings`는
+생성 시 `.env`와 환경변수를 읽으며, 환경변수를 우선합니다. 클라이언트에는 필요한 설정만 전달합니다.
 실제 토큰과 Webhook URL은 로컬 .env 또는 GitHub Actions Secrets에서 관리합니다.
 공개 레포와 CI 로그에 비공개 회의록이나 실제 사용자 데이터를 남기지 않습니다.
 
 의존성은 `uv add` 또는 `uv add --dev`로 변경하고 pyproject.toml과 uv.lock을 함께 관리합니다.
 
-회의록 데이터 소스는 `NOTION_MEETING_DATA_SOURCE_IDS`에 JSON 배열로 지정할 예정입니다.
-예시 값은 `["team-id","server-id"]`이며 기본값은 빈 배열입니다.
+회의록 데이터 소스는 `NOTION_MEETING_DATA_SOURCE_IDS`에 데이터 소스 UUID의 JSON 배열로 지정합니다.
+`TARGET_REPOSITORIES`도 JSON 배열(`"owner/repository"` 형식)을 사용하며, 두 설정 모두 기본값은 빈 배열입니다.
 로컬 임시 데이터는 Git에서 제외된 `.local-data/`에 보관하세요.
 
 ## Git 협업 규칙
