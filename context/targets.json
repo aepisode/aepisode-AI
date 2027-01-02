@@ -1,0 +1,17 @@
+{
+  "be": {
+    "repository": "aepisode/aepisode-BE",
+    "baseBranch": "develop",
+    "claudeMode": "copy"
+  },
+  "ios": {
+    "repository": "aepisode/aepisode-iOS",
+    "baseBranch": "main",
+    "claudeMode": "symlink"
+  },
+  "android": {
+    "repository": "aepisode/aepisode-ANDROID",
+    "baseBranch": "develop",
+    "claudeMode": "copy"
+  }
+}
